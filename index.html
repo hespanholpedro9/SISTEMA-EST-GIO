@@ -1,4 +1,3 @@
-```html
 <!DOCTYPE html>
 <html lang="pt-BR" data-theme="dark">
 <head>
@@ -2383,4 +2382,1917 @@
               </div>
             </div>
             ${renderSectorLegendHtml()}
-            <div class="week-grid ${showSunday 
+            <div class="week-grid ${showSunday ? 'with-sun' : ''}">
+              ${days.map((iso, i) => {
+                const list = stageAppts.filter(a => a.date === iso).sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+                return `
+                  <div class="week-col ${iso === t ? 'is-today' : ''}">
+                    <div class="week-col-head">
+                      <span>${dayNames[i]}</span>
+                      <span style="color:var(--muted);">${iso.slice(8, 10)}/${iso.slice(5, 7)}</span>
+                    </div>
+                    ${list.length ? list.map(a => {
+                      const pat = getPatient(a.patientId);
+                      const sm = sectorMeta(a.sector);
+                      return `
+                        <button type="button" class="week-appt" style="border-left-color:${sm.color};" onclick="openApptDetailsModal('${a.id}')">
+                          <div style="font-size:11px; font-weight:800; color:var(--accent-text);">${esc(a.time)}</div>
+                          <div style="font-size:12.5px; font-weight:700; margin:2px 0;">${esc(pat ? pat.name : 'Paciente')}</div>
+                          <div style="font-size:11px; color:var(--muted);">${esc(sm.id)}</div>
+                        </button>
+                      `;
+                    }).join('') : `<div style="font-size:11.5px; color:var(--muted); text-align:center; padding:16px 4px;">Livre</div>`}
+                  </div>
+                `;
+              }).join('')}
+            </div>
+          </div>
+        `;
+      } else if (agendaTab === 'mensal') {
+        body.innerHTML = renderMonthlyCalendarCard({
+          monthRef: agendaMonthRef,
+          onPrev: `shiftMonth('agenda', -1)`,
+          onToday: `agendaMonthRef='${t.slice(0, 7)}'; renderCurrentView();`,
+          onNext: `shiftMonth('agenda', 1)`,
+          itemsByDay: groupByDate(stageAppts),
+          onDayClickFn: 'openAgendaDayCarouselModal'
+        });
+      } else {
+        body.innerHTML = `
+          <div class="card">
+            <div class="toolbar">
+              <input type="text" class="input" style="max-width:300px;" placeholder="🔍 Buscar paciente ou plano..." value="${esc(agendaSearch)}" oninput="agendaSearch=this.value; renderAgendaListResults();" />
+              ${renderCustomDropdown({
+                id: 'agenda_sec',
+                value: agendaSectorFilter,
+                options: [{ value: 'ALL', label: 'Todas as especialidades' }, ...SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` }))],
+                onSelectFn: 'onAgendaSectorChange'
+              })}
+            </div>
+            <div id="agendaListResults"></div>
+          </div>
+        `;
+        renderAgendaListResults();
+      }
+    }
+
+    function renderAgendaListResults() {
+      const box = document.getElementById('agendaListResults');
+      if (!box) return;
+      const q = agendaSearch.trim().toLowerCase();
+      const list = getStageAppointments()
+        .filter(a => {
+          if (agendaSectorFilter !== 'ALL' && a.sector !== agendaSectorFilter) return false;
+          if (!q) return true;
+          const p = getPatient(a.patientId);
+          return (p && p.name.toLowerCase().includes(q)) || (a.plan || '').toLowerCase().includes(q) || a.sector.toLowerCase().includes(q);
+        })
+        .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+
+      if (!list.length) {
+        box.innerHTML = `<div class="empty-state"><div class="empty-icon">🔎</div><strong>Nenhum agendamento encontrado.</strong></div>`;
+        return;
+      }
+
+      box.innerHTML = `<div class="cards-grid">${list.map(a => {
+        const p = getPatient(a.patientId);
+        const sm = sectorMeta(a.sector);
+        return `
+          <div class="evo-compact-card" style="border-left-color:${sm.color};" onclick="openApptDetailsModal('${a.id}')">
+            <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+              <span class="badge badge-time">📅 ${formatDateBR(a.date)} • ${esc(a.time)}</span>
+              <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+            </div>
+            <div style="font-weight:800; font-size:14.5px; margin-top:4px;">${esc(p ? p.name : 'Paciente removido')}</div>
+            <div style="font-size:12.5px; color:var(--text-2);">${esc(a.plan || 'Sem plano especificado')}</div>
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+
+    function groupByDate(list) {
+      const map = {};
+      list.forEach(item => {
+        if (!item.date) return;
+        if (!map[item.date]) map[item.date] = [];
+        map[item.date].push(item);
+      });
+      return map;
+    }
+
+    function shiftMonth(which, delta) {
+      const curr = which === 'agenda' ? agendaMonthRef : which === 'evo' ? evoMonthRef : patMonthRef;
+      const [y, m] = curr.split('-').map(Number);
+      const dt = new Date(y, m - 1 + delta, 1);
+      const next = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+      if (which === 'agenda') agendaMonthRef = next;
+      else if (which === 'evo') evoMonthRef = next;
+      else patMonthRef = next;
+      renderCurrentView();
+    }
+
+    function renderMonthlyCalendarCard({ monthRef, onPrev, onToday, onNext, itemsByDay, onDayClickFn }) {
+      const [y, m] = monthRef.split('-').map(Number);
+      const firstDt = new Date(y, m - 1, 1);
+      const monthName = firstDt.toLocaleDateString('pt-BR', { month: 'long', year: 'numeric' });
+      const startWd = firstDt.getDay(); // 0 Sun .. 6 Sat
+      const daysInMonth = new Date(y, m, 0).getDate();
+      const t = todayISO();
+
+      let cells = '';
+      for (let i = 0; i < startWd; i++) cells += `<div class="cal-cell is-empty"></div>`;
+      for (let day = 1; day <= daysInMonth; day++) {
+        const iso = `${y}-${String(m).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+        const items = itemsByDay[iso] || [];
+        const dots = items.slice(0, 6).map(it => {
+          const sm = sectorMeta(it.sector);
+          return `<span class="cal-dot" style="background:${sm.color};" title="${esc(sm.id)}"></span>`;
+        }).join('');
+        cells += `
+          <button type="button" class="cal-cell ${iso === t ? 'is-today' : ''} ${items.length ? 'has-items' : ''}" onclick="${onDayClickFn}('${iso}')">
+            <div style="width:100%; display:flex; justify-content:space-between; align-items:center;">
+              <span class="cal-day-num">${day}</span>
+              ${items.length ? `<span class="cal-count">${items.length}</span>` : ''}
+            </div>
+            <div class="cal-dots">${dots}${items.length > 6 ? `<span style="font-size:9px; color:var(--muted);">+${items.length - 6}</span>` : ''}</div>
+          </button>
+        `;
+      }
+
+      return `
+        <div class="card">
+          <div class="cal-header">
+            <div class="cal-month-title">📅 ${esc(monthName)}</div>
+            <div class="toolbar-group">
+              <button class="btn btn-xs" onclick="${onPrev}">‹ Anterior</button>
+              <button class="btn btn-xs" onclick="${onToday}">Mês atual</button>
+              <button class="btn btn-xs" onclick="${onNext}">Próximo ›</button>
+            </div>
+          </div>
+          ${renderSectorLegendHtml()}
+          <div class="cal-weekdays">
+            <div class="cal-wd">Dom</div><div class="cal-wd">Seg</div><div class="cal-wd">Ter</div>
+            <div class="cal-wd">Qua</div><div class="cal-wd">Qui</div><div class="cal-wd">Sex</div><div class="cal-wd">Sáb</div>
+          </div>
+          <div class="cal-grid">${cells}</div>
+        </div>
+      `;
+    }
+
+    function openAgendaDayCarouselModal(iso) {
+      const list = getStageAppointments()
+        .filter(a => a.date === iso)
+        .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+      openModal({
+        title: `📅 Agenda — ${formatDateBR(iso)}`,
+        body: list.length ? `
+          <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Role para cima/baixo para navegar pelos pacientes deste dia e toque para abrir os detalhes.</p>
+          <div class="v-carousel-stage">
+            ${list.map(a => {
+              const p = getPatient(a.patientId);
+              const sm = sectorMeta(a.sector);
+              return `
+                <div class="v-carousel-card" style="border-left-color:${sm.color};" onclick="openApptDetailsModal('${a.id}')">
+                  <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span class="badge badge-time">🕒 ${esc(a.time)}</span>
+                    <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+                  </div>
+                  <div style="font-size:15px; font-weight:800;">${esc(p ? p.name : 'Paciente removido')}</div>
+                  <div style="font-size:12.5px; color:var(--text-2);"><strong>Disfunção:</strong> ${esc(p && p.dysfunction ? p.dysfunction : '—')}</div>
+                  <div style="font-size:12px; color:var(--muted);"><strong>Plano:</strong> ${esc(a.plan || 'Sem plano')}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `
+          <div class="empty-state">
+            <div class="empty-icon">🗓️</div>
+            <strong>Nenhum atendimento em ${formatDateBR(iso)}.</strong>
+          </div>
+        `,
+        footer: `
+          <button class="btn btn-sm" onclick="closeModal()">Fechar</button>
+          <button class="btn btn-sm btn-primary" onclick="closeModal(); openApptModal('${iso}')">+ Agendar neste dia</button>
+        `
+      });
+    }
+
+    /* ==========================================================================
+       VIEW 3: PACIENTES (VISÃO GERAL COM FILTROS/ALFABÉTICA + CALENDÁRIO)
+       ========================================================================== */
+    function onPatSectorChange(val) {
+      patSectorFilter = val;
+      renderPacientesGrid();
+    }
+
+    function onPatSortChange(val) {
+      patSort = val;
+      renderPacientesGrid();
+    }
+
+    function renderPacientes(container) {
+      const t = todayISO();
+      container.innerHTML = `
+        <div class="toolbar">
+          <div class="seg-tabs">
+            <button class="seg-btn ${patTab === 'geral' ? 'active' : ''}" onclick="patTab='geral'; renderCurrentView();">Visão Geral</button>
+            <button class="seg-btn ${patTab === 'calendario' ? 'active' : ''}" onclick="patTab='calendario'; renderCurrentView();">Calendário</button>
+          </div>
+        </div>
+        <div id="pacientesBody"></div>
+      `;
+
+      const body = document.getElementById('pacientesBody');
+      if (patTab === 'calendario') {
+        const itemsByDay = groupByDate(getStageAppointments());
+        body.innerHTML = renderMonthlyCalendarCard({
+          monthRef: patMonthRef,
+          onPrev: `shiftMonth('pat', -1)`,
+          onToday: `patMonthRef='${t.slice(0, 7)}'; renderCurrentView();`,
+          onNext: `shiftMonth('pat', 1)`,
+          itemsByDay,
+          onDayClickFn: 'openPatientDayCarouselModal'
+        });
+      } else {
+        body.innerHTML = `
+          <div class="toolbar">
+            <input type="text" class="input" style="max-width:300px;" placeholder="🔍 Buscar nome, CIF ou disfunção..." value="${esc(patSearch)}" oninput="patSearch=this.value; renderPacientesGrid();" />
+            <div class="toolbar-group">
+              ${renderCustomDropdown({
+                id: 'pat_sec',
+                value: patSectorFilter,
+                options: [{ value: 'ALL', label: 'Todas as especialidades' }, ...SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` }))],
+                onSelectFn: 'onPatSectorChange'
+              })}
+              ${renderCustomDropdown({
+                id: 'pat_sort',
+                value: patSort,
+                options: [
+                  { value: 'az', label: '🔤 Alfabética (A → Z)' },
+                  { value: 'za', label: '🔤 Alfabética (Z → A)' },
+                  { value: 'sector', label: '🏷️ Por Especialidade' },
+                  { value: 'recent', label: '🕒 Mais recentes' }
+                ],
+                onSelectFn: 'onPatSortChange'
+              })}
+            </div>
+          </div>
+          <div id="pacientesGridWrap"></div>
+        `;
+        renderPacientesGrid();
+      }
+    }
+
+    function renderPacientesGrid() {
+      const wrap = document.getElementById('pacientesGridWrap');
+      if (!wrap) return;
+      const q = patSearch.trim().toLowerCase();
+      let list = getStagePatients().filter(p => {
+        if (patSectorFilter !== 'ALL' && p.sector !== patSectorFilter) return false;
+        if (!q) return true;
+        return p.name.toLowerCase().includes(q) || (p.cif || '').toLowerCase().includes(q) || (p.dysfunction || '').toLowerCase().includes(q) || (p.need || '').toLowerCase().includes(q);
+      });
+
+      if (patSort === 'az') list.sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      else if (patSort === 'za') list.sort((a, b) => b.name.localeCompare(a.name, 'pt-BR'));
+      else if (patSort === 'sector') list.sort((a, b) => a.sector.localeCompare(b.sector, 'pt-BR') || a.name.localeCompare(b.name, 'pt-BR'));
+      else list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+
+      if (!list.length) {
+        wrap.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">👥</div>
+            <strong>Nenhum paciente encontrado.</strong>
+            <button class="btn btn-primary btn-sm" onclick="openPatientModal()">+ Cadastrar Paciente</button>
+          </div>
+        `;
+        return;
+      }
+
+      wrap.innerHTML = `<div class="cards-grid">${list.map(p => renderPatientSummaryCard(p)).join('')}</div>`;
+    }
+
+    function renderPatientSummaryCard(p) {
+      const sm = sectorMeta(p.sector);
+      const rot = (p.rotationStart || p.rotationEnd)
+        ? `${formatDateBR(p.rotationStart)} → ${formatDateBR(p.rotationEnd)}`
+        : 'Período não definido';
+      return `
+        <article class="card" style="display:flex; flex-direction:column; justify-content:space-between; gap:12px;">
+          <div>
+            <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px; flex-wrap:wrap;">
+              <div>
+                <h3 style="font-size:15.5px; font-weight:800;">${esc(p.name)}</h3>
+                <div style="font-size:11.5px; color:var(--muted); margin-top:2px;">
+                  ${p.cif ? `CIF: ${esc(p.cif)}` : 'Sem CIF'} ${p.supervisor ? `• Sup.: ${esc(p.supervisor)}` : ''}
+                </div>
+              </div>
+              ${!p.projectId ? `<span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>` : `<span class="badge badge-time">🎓 Extensão</span>`}
+            </div>
+
+            <div class="clinical-stack" style="margin-top:11px;">
+              <div class="clinical-item highlight-primary" style="padding:10px 12px;">
+                <div class="clinical-kicker">Disfunção / Quadro Clínico</div>
+                <div class="clinical-text" style="font-size:13px;">${esc(p.dysfunction || 'Não informado.')}</div>
+              </div>
+              <div class="clinical-goals-pair">
+                <div class="clinical-item highlight-functional" style="padding:9px 10px;">
+                  <div class="clinical-kicker">Objetivo Funcional</div>
+                  <div class="clinical-text" style="font-size:12px;">${esc(p.functionalGoal || '—')}</div>
+                </div>
+                <div class="clinical-item highlight-physio" style="padding:9px 10px;">
+                  <div class="clinical-kicker">Objetivo Fisioterapêutico</div>
+                  <div class="clinical-text" style="font-size:12px;">${esc(p.physioGoal || '—')}</div>
+                </div>
+              </div>
+              <div class="clinical-item" style="padding:8px 10px;">
+                <div class="clinical-kicker">Necessidade Terapêutica</div>
+                <div class="clinical-text" style="font-size:12px;">${esc(p.need || '—')}</div>
+              </div>
+            </div>
+          </div>
+
+          <div>
+            ${!p.projectId ? `<div style="font-size:11px; color:var(--muted); margin-bottom:9px;">🗓️ Rodízio: ${esc(rot)}</div>` : ''}
+            <div style="display:flex; gap:7px;">
+              <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openPatientSheetModal('${p.id}')">👤 Ficha</button>
+              <button class="btn btn-sm" onclick="openPatientModal('${p.id}', ${p.projectId ? `'${p.projectId}'` : 'null'})" title="Editar">✏️</button>
+              <button class="btn btn-sm btn-danger" onclick="askDeletePatient('${p.id}')" title="Excluir">🗑️</button>
+            </div>
+          </div>
+        </article>
+      `;
+    }
+
+    function openPatientDayCarouselModal(iso) {
+      const list = getStageAppointments()
+        .filter(a => a.date === iso)
+        .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+      openModal({
+        title: `👥 Pacientes de ${formatDateBR(iso)}`,
+        body: list.length ? `
+          <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Toque no paciente para abrir a ficha clínica completa.</p>
+          <div class="v-carousel-stage">
+            ${list.map(a => {
+              const p = getPatient(a.patientId);
+              const sm = sectorMeta(a.sector);
+              return `
+                <div class="v-carousel-card" style="border-left-color:${sm.color};" onclick="openPatientSheetModal('${a.patientId}', '${a.id}')">
+                  <div style="display:flex; justify-content:space-between; gap:8px;">
+                    <span class="badge badge-time">🕒 ${esc(a.time)}</span>
+                    <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+                  </div>
+                  <div style="font-size:15px; font-weight:800;">${esc(p ? p.name : 'Paciente removido')}</div>
+                  <div style="font-size:12.5px; color:var(--text-2);">${esc(p && p.dysfunction ? p.dysfunction : 'Sem disfunção cadastrada.')}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div class="empty-state"><div class="empty-icon">👥</div><strong>Nenhum paciente agendado em ${formatDateBR(iso)}.</strong></div>`,
+        footer: `<button class="btn btn-sm" onclick="closeModal()">Fechar</button>`
+      });
+    }
+
+    /* ==========================================================================
+       CLINICAL SHEET MODAL (FICHA) & AGENDA DETAILS MODAL
+       ========================================================================== */
+    function renderClinicalHierarchyHTML(pat, planText = '') {
+      return `
+        <div class="clinical-stack">
+          ${planText ? `
+            <div class="clinical-item" style="border-left:4px solid var(--warning);">
+              <div class="clinical-kicker" style="color:var(--warning);">📋 Plano do Dia</div>
+              <div class="clinical-text">${esc(planText)}</div>
+            </div>
+          ` : ''}
+
+          <div class="clinical-item highlight-primary">
+            <div class="clinical-kicker">🎯 Disfunções / Quadro Clínico</div>
+            <div class="clinical-text">${esc(pat.dysfunction || 'Não informado.')}</div>
+          </div>
+
+          <div class="clinical-goals-pair">
+            <div class="clinical-item highlight-functional">
+              <div class="clinical-kicker">🏃 Objetivo Funcional</div>
+              <div class="clinical-text">${esc(pat.functionalGoal || 'Não informado.')}</div>
+            </div>
+            <div class="clinical-item highlight-physio">
+              <div class="clinical-kicker">🩺 Objetivo Fisioterapêutico</div>
+              <div class="clinical-text">${esc(pat.physioGoal || 'Não informado.')}</div>
+            </div>
+          </div>
+
+          <div class="clinical-item">
+            <div class="clinical-kicker">💪 Necessidade Terapêutica (Foco de Conduta)</div>
+            <div class="clinical-text">${esc(pat.need || 'Não informada.')}</div>
+          </div>
+
+          <div class="clinical-item">
+            <div class="clinical-kicker">🧬 Diagnóstico Fisioterapêutico</div>
+            <div class="clinical-text">${esc(pat.physioDiagnosis || 'Não informado.')}</div>
+          </div>
+
+          <div class="clinical-item">
+            <div class="clinical-kicker">📝 Condutas Planejadas</div>
+            <div class="clinical-text">${esc(pat.plannedConducts || 'Nenhuma conduta planejada ainda.')}</div>
+          </div>
+        </div>
+      `;
+    }
+
+    function openPatientSheetModal(patientId, apptId = null) {
+      const pat = getPatient(patientId);
+      if (!pat) {
+        showToast('Este paciente foi removido do cadastro.', 'warn');
+        return;
+      }
+      const sm = sectorMeta(pat.sector);
+      const appt = apptId ? DB.appointments.find(a => a.id === apptId) : null;
+      const lastEvo = getLatestEvoForPatient(pat.id);
+
+      openModal({
+        title: `👤 Ficha — ${pat.name}`,
+        size: 'lg',
+        body: `
+          <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:10px; flex-wrap:wrap; margin-bottom:13px;">
+            <div>
+              <div style="font-size:12.5px; color:var(--text-2); font-weight:600;">
+                ${pat.cif ? `CIF: <strong>${esc(pat.cif)}</strong>` : 'Sem CIF'}
+                ${pat.supervisor ? ` • Supervisor: <strong>${esc(pat.supervisor)}</strong>` : ''}
+              </div>
+              ${!pat.projectId && (pat.rotationStart || pat.rotationEnd) ? `
+                <div style="font-size:11.5px; color:var(--muted); margin-top:3px;">
+                  Período de rodízio: ${formatDateBR(pat.rotationStart)} → ${formatDateBR(pat.rotationEnd)}
+                </div>
+              ` : ''}
+            </div>
+            ${!pat.projectId ? `<span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>` : `<span class="badge badge-time">🎓 Projeto de Extensão</span>`}
+          </div>
+
+          ${renderClinicalHierarchyHTML(pat, appt ? appt.plan : '')}
+
+          ${lastEvo ? `
+            <div class="clinical-item" style="margin-top:10px;">
+              <div class="clinical-kicker">❤️ Últimos Sinais Vitais (${formatDateBR(lastEvo.date)})</div>
+              <div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">
+                <span class="badge badge-time">PAi: ${esc(lastEvo.pai || '—')} mmHg</span>
+                <span class="badge badge-time">PAf: ${esc(lastEvo.paf || '—')} mmHg</span>
+                ${lastEvo.fc ? `<span class="badge badge-muted">FC: ${esc(lastEvo.fc)} bpm</span>` : ''}
+                ${lastEvo.fr ? `<span class="badge badge-muted">FR: ${esc(lastEvo.fr)} irpm</span>` : ''}
+                ${lastEvo.spo2 ? `<span class="badge badge-muted">SpO2: ${esc(lastEvo.spo2)}%</span>` : ''}
+                ${lastEvo.eva !== '' ? `<span class="badge badge-muted">EVA: ${esc(lastEvo.eva)}</span>` : ''}
+              </div>
+            </div>
+          ` : ''}
+        `,
+        footer: `
+          <button class="btn btn-sm" onclick="closeModal(); openPatientModal('${pat.id}', ${pat.projectId ? `'${pat.projectId}'` : 'null'})">✏️ Editar Ficha</button>
+          <button class="btn btn-primary" onclick="closeModal(); startEvolutionForPatient('${pat.id}', ${appt ? `'${appt.id}'` : 'null'})">📝 Evoluir agora</button>
+        `
+      });
+    }
+
+    function openApptDetailsModal(apptId) {
+      const appt = DB.appointments.find(a => a.id === apptId);
+      if (!appt) return;
+      const pat = getPatient(appt.patientId);
+      const sm = sectorMeta(appt.sector);
+
+      openModal({
+        title: `🔍 Detalhes — ${pat ? pat.name : 'Paciente removido'}`,
+        size: 'lg',
+        body: `
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap; margin-bottom:13px;">
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <span class="badge badge-time">📅 ${formatDateBR(appt.date)} • ${esc(appt.time)}</span>
+              <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+            </div>
+            ${pat && pat.cif ? `<span class="badge badge-muted">CIF: ${esc(pat.cif)}</span>` : ''}
+          </div>
+          ${pat ? renderClinicalHierarchyHTML(pat, appt.plan) : `<div class="empty-state"><strong>Paciente não encontrado no cadastro.</strong></div>`}
+        `,
+        footer: `
+          <button class="btn btn-sm btn-danger" onclick="askDeleteAppt('${appt.id}')">🗑️ Excluir</button>
+          <button class="btn btn-sm" onclick="closeModal(); openApptModal('${appt.date}', '${appt.id}')">✏️ Editar</button>
+          ${pat ? `<button class="btn btn-primary" onclick="closeModal(); startEvolutionForPatient('${pat.id}', '${appt.id}')">📝 Evoluir agora</button>` : ''}
+        `
+      });
+    }
+
+    /* ==========================================================================
+       VIEW 4: EVOLUÇÕES (CALENDÁRIO MENSAL + LISTA COMPACTA + EDITOR COMPLETO)
+       ========================================================================== */
+    function onEvoSectorChange(val) {
+      evoSectorFilter = val;
+      renderEvoListResults();
+    }
+
+    function renderEvolucoes(container) {
+      const t = todayISO();
+      container.innerHTML = `
+        <div class="toolbar">
+          <div class="seg-tabs">
+            <button class="seg-btn ${evoTab === 'calendario' ? 'active' : ''}" onclick="evoTab='calendario'; renderCurrentView();">Calendário</button>
+            <button class="seg-btn ${evoTab === 'lista' ? 'active' : ''}" onclick="evoTab='lista'; renderCurrentView();">Lista</button>
+          </div>
+        </div>
+        <div id="evoViewBody"></div>
+      `;
+
+      const body = document.getElementById('evoViewBody');
+      if (evoTab === 'calendario') {
+        body.innerHTML = renderMonthlyCalendarCard({
+          monthRef: evoMonthRef,
+          onPrev: `shiftMonth('evo', -1)`,
+          onToday: `evoMonthRef='${t.slice(0, 7)}'; renderCurrentView();`,
+          onNext: `shiftMonth('evo', 1)`,
+          itemsByDay: groupByDate(DB.evolutions),
+          onDayClickFn: 'openEvoDayCarouselModal'
+        });
+      } else {
+        body.innerHTML = `
+          <div class="card">
+            <div class="toolbar">
+              <input type="text" class="input" style="max-width:300px;" placeholder="🔍 Buscar paciente ou disfunção..." value="${esc(evoSearch)}" oninput="evoSearch=this.value; renderEvoListResults();" />
+              ${renderCustomDropdown({
+                id: 'evo_sec',
+                value: evoSectorFilter,
+                options: [{ value: 'ALL', label: 'Todas as especialidades' }, ...SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` }))],
+                onSelectFn: 'onEvoSectorChange'
+              })}
+            </div>
+            <div id="evoListResults"></div>
+          </div>
+        `;
+        renderEvoListResults();
+      }
+    }
+
+    function renderEvoListResults() {
+      const box = document.getElementById('evoListResults');
+      if (!box) return;
+      const q = evoSearch.trim().toLowerCase();
+      const list = DB.evolutions
+        .filter(e => {
+          if (evoSectorFilter !== 'ALL' && e.sector !== evoSectorFilter) return false;
+          if (!q) return true;
+          const p = getPatient(e.patientId);
+          const name = (p ? p.name : e.patientNameSnapshot || '').toLowerCase();
+          const dys = (p ? p.dysfunction : '').toLowerCase();
+          return name.includes(q) || dys.includes(q) || (e.text || '').toLowerCase().includes(q);
+        })
+        .sort((a, b) => `${b.date} ${b.time}`.localeCompare(`${a.date} ${a.time}`));
+
+      if (!list.length) {
+        box.innerHTML = `<div class="empty-state"><div class="empty-icon">📝</div><strong>Nenhuma evolução encontrada.</strong><button class="btn btn-primary btn-sm" onclick="openEvolutionEditor()">+ Nova Evolução</button></div>`;
+        return;
+      }
+
+      box.innerHTML = `<div class="cards-grid">${list.map(e => {
+        const p = getPatient(e.patientId);
+        const sm = sectorMeta(e.sector);
+        const name = p ? p.name : (e.patientNameSnapshot || 'Paciente removido');
+        return `
+          <div class="evo-compact-card" style="border-left-color:${sm.color};" onclick="openEvoDetailModal('${e.id}')">
+            <div style="display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap;">
+              <span class="badge badge-time">📅 ${formatDateBR(e.date)} • ${esc(e.time || '—')}</span>
+              <div style="display:flex; gap:5px;">
+                ${e.isDraft ? `<span class="badge badge-draft">Rascunho</span>` : ''}
+                <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+              </div>
+            </div>
+            <div style="font-size:15px; font-weight:800; margin-top:3px;">${esc(name)}</div>
+            <div style="font-size:12.5px; color:var(--text-2);">${esc(p && p.dysfunction ? p.dysfunction : 'Toque para visualizar a evolução completa')}</div>
+          </div>
+        `;
+      }).join('')}</div>`;
+    }
+
+    function openEvoDayCarouselModal(iso) {
+      const list = DB.evolutions
+        .filter(e => e.date === iso)
+        .sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+
+      openModal({
+        title: `📝 Evoluções de ${formatDateBR(iso)}`,
+        body: list.length ? `
+          <p style="font-size:12px; color:var(--muted); margin-bottom:10px;">Toque no paciente para abrir o card completo da evolução.</p>
+          <div class="v-carousel-stage">
+            ${list.map(e => {
+              const p = getPatient(e.patientId);
+              const sm = sectorMeta(e.sector);
+              const name = p ? p.name : (e.patientNameSnapshot || 'Paciente removido');
+              return `
+                <div class="v-carousel-card" style="border-left-color:${sm.color};" onclick="openEvoDetailModal('${e.id}')">
+                  <div style="display:flex; justify-content:space-between; gap:8px; flex-wrap:wrap;">
+                    <span class="badge badge-time">🕒 ${esc(e.time || '—')}</span>
+                    <div style="display:flex; gap:5px;">
+                      ${e.isDraft ? `<span class="badge badge-draft">Rascunho</span>` : `<span class="badge badge-done">Finalizada</span>`}
+                      <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+                    </div>
+                  </div>
+                  <div style="font-size:15px; font-weight:800;">${esc(name)}</div>
+                  <div style="font-size:12.5px; color:var(--text-2);">${esc(p && p.dysfunction ? p.dysfunction : 'Clique para ler a evolução completa.')}</div>
+                </div>
+              `;
+            }).join('')}
+          </div>
+        ` : `<div class="empty-state"><div class="empty-icon">📝</div><strong>Nenhuma evolução registrada em ${formatDateBR(iso)}.</strong></div>`,
+        footer: `
+          <button class="btn btn-sm" onclick="closeModal()">Fechar</button>
+          <button class="btn btn-sm btn-primary" onclick="closeModal(); openEvolutionEditor(null, null, '${iso}')">+ Evoluir neste dia</button>
+        `
+      });
+    }
+
+    function openEvoDetailModal(evoId) {
+      const ev = DB.evolutions.find(e => e.id === evoId);
+      if (!ev) return;
+      const p = getPatient(ev.patientId);
+      const sm = sectorMeta(ev.sector);
+      const name = p ? p.name : (ev.patientNameSnapshot || 'Paciente removido');
+      const finalTxt = ev.text || buildEvolutionNarrative(ev);
+
+      openModal({
+        title: `📝 Evolução — ${name}`,
+        size: 'lg',
+        body: `
+          <div style="display:flex; gap:7px; flex-wrap:wrap; margin-bottom:12px;">
+            <span class="badge badge-time">📅 ${formatDateBR(ev.date)} • ${esc(ev.time || '—')}</span>
+            <span class="badge ${sm.cls}">${sm.icon} ${esc(sm.id)}</span>
+            ${ev.isDraft ? `<span class="badge badge-draft">Rascunho</span>` : `<span class="badge badge-done">Finalizada</span>`}
+          </div>
+          <div style="display:flex; gap:7px; flex-wrap:wrap; margin-bottom:12px;">
+            <span class="badge badge-muted">PAi: ${esc(ev.pai || '—')} mmHg</span>
+            <span class="badge badge-muted">PAf: ${esc(ev.paf || '—')} mmHg</span>
+            ${ev.fc ? `<span class="badge badge-muted">FC: ${esc(ev.fc)} bpm</span>` : ''}
+            ${ev.fr ? `<span class="badge badge-muted">FR: ${esc(ev.fr)} irpm</span>` : ''}
+            ${ev.spo2 ? `<span class="badge badge-muted">SpO2: ${esc(ev.spo2)}%</span>` : ''}
+            ${ev.eva !== '' ? `<span class="badge badge-muted">EVA: ${esc(ev.eva)}</span>` : ''}
+          </div>
+          <div class="evo-preview-box">${esc(finalTxt)}</div>
+        `,
+        footer: `
+          <button class="btn btn-sm btn-danger" onclick="askDeleteEvo('${ev.id}')">🗑️ Excluir</button>
+          <button class="btn btn-sm" onclick="closeModal(); openEvolutionEditor('${ev.id}')">✏️ Editar</button>
+          <button class="btn btn-primary" onclick="copyTextSafe(DB.evolutions.find(x=>x.id==='${ev.id}').text)">📋 Copiar Texto</button>
+        `
+      });
+    }
+
+    function startEvolutionForPatient(patientId, apptId = null) {
+      currentView = 'evolucoes';
+      document.querySelectorAll('.nav-btn, .bottom-nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.view === 'evolucoes'));
+      openEvolutionEditor(null, patientId, todayISO(), apptId);
+    }
+
+    function openEvolutionEditor(evoId = null, prePatientId = null, preDate = null, linkedApptId = null) {
+      if (evoId) {
+        const existing = DB.evolutions.find(e => e.id === evoId);
+        if (!existing) return;
+        activeEvoDraft = JSON.parse(JSON.stringify(existing));
+      } else {
+        if (!DB.patients.length) {
+          showToast('Cadastre pelo menos um paciente antes de evoluir.', 'warn');
+          openPatientModal();
+          return;
+        }
+        const pat = (prePatientId && getPatient(prePatientId)) || DB.patients[0];
+        const now = new Date();
+        const hhmm = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+        activeEvoDraft = {
+          id: null,
+          linkedApptId: linkedApptId || null,
+          patientId: pat ? pat.id : '',
+          patientNameSnapshot: pat ? pat.name : '',
+          sector: pat ? pat.sector : 'Musculoesquelética',
+          date: preDate || todayISO(),
+          time: hhmm,
+          generalState: 'BEG (Bom Estado Geral)',
+          gaitDevice: 'Sem dispositivo auxiliar de marcha',
+          pai: '',
+          paf: '',
+          fc: '',
+          fr: '',
+          spo2: '',
+          eva: '',
+          examNotes: '',
+          blocks: [{ id: uid('blk'), category: 'Fortalecimento', desc: '', dose: '' }],
+          outcome: 'Paciente liberado sem intercorrências.',
+          isDraft: false
+        };
+      }
+      currentView = 'evolucoes';
+      document.querySelectorAll('.nav-btn, .bottom-nav-btn').forEach(btn => btn.classList.toggle('active', btn.dataset.view === 'evolucoes'));
+      renderCurrentView();
+    }
+
+    function closeEvolutionEditor() {
+      stopVoiceDictation();
+      activeEvoDraft = null;
+      renderCurrentView();
+    }
+
+    /* Smart PA Mask (120/80, 90/60) without trapping Backspace */
+    function maskPAField(el, fieldKey) {
+      const digits = el.value.replace(/\D/g, '').slice(0, 6);
+      let formatted = digits;
+      if (digits.length >= 4) {
+        const sysLen = (digits.startsWith('1') || digits.startsWith('2')) ? 3 : 2;
+        if (digits.length > sysLen) {
+          formatted = `${digits.slice(0, sysLen)}/${digits.slice(sysLen, sysLen + 3)}`;
+        }
+      }
+      el.value = formatted;
+      activeEvoDraft[fieldKey] = formatted;
+      updatePAAlert(fieldKey, formatted);
+      refreshEvoPreview();
+    }
+
+    function updatePAAlert(fieldKey, val) {
+      const alertEl = document.getElementById(`pa_warn_${fieldKey}`);
+      if (!alertEl) return;
+      const parts = val.split('/').map(Number);
+      if (parts.length === 2 && !isNaN(parts[0]) && !isNaN(parts[1]) && (parts[0] >= 140 || parts[1] >= 90)) {
+        alertEl.style.display = 'inline-flex';
+      } else {
+        alertEl.style.display = 'none';
+      }
+    }
+
+    function onEvoDraftPatientChange(val) {
+      const pat = getPatient(val);
+      activeEvoDraft.patientId = val;
+      if (pat) {
+        activeEvoDraft.patientNameSnapshot = pat.name;
+        activeEvoDraft.sector = pat.sector;
+      }
+      renderCurrentView();
+    }
+
+    function onEvoDraftSectorChange(val) { activeEvoDraft.sector = val; refreshEvoPreview(); }
+    function onEvoDraftStateChange(val) { activeEvoDraft.generalState = val; refreshEvoPreview(); }
+    function onEvoDraftGaitChange(val) { activeEvoDraft.gaitDevice = val; refreshEvoPreview(); }
+    function onEvoDraftOutcomeChange(val) {
+      activeEvoDraft.outcome = val;
+      const inp = document.getElementById('evoOutcomeCustom');
+      if (inp) inp.value = val;
+      refreshEvoPreview();
+    }
+    function onEvoBlockCatChange(val, cddId) {
+      const idx = Number(cddId.replace('blk_cat_', ''));
+      if (activeEvoDraft.blocks[idx]) {
+        activeEvoDraft.blocks[idx].category = val;
+        refreshEvoPreview();
+      }
+    }
+    function onQuickConductPick(condId) {
+      const c = DB.conducts.find(x => x.id === condId);
+      if (!c) return;
+      activeEvoDraft.blocks.push({ id: uid('blk'), category: c.category, desc: c.title, dose: c.dose || '' });
+      renderEvoBlocksList();
+      refreshEvoPreview();
+      showToast('Conduta inserida na evolução!');
+    }
+
+    function addEvoBlock() {
+      activeEvoDraft.blocks.push({ id: uid('blk'), category: 'Fortalecimento', desc: '', dose: '' });
+      renderEvoBlocksList();
+    }
+
+    function removeEvoBlock(idx) {
+      activeEvoDraft.blocks.splice(idx, 1);
+      if (!activeEvoDraft.blocks.length) activeEvoDraft.blocks.push({ id: uid('blk'), category: 'Fortalecimento', desc: '', dose: '' });
+      renderEvoBlocksList();
+      refreshEvoPreview();
+    }
+
+    function renderEvoBlocksList() {
+      const wrap = document.getElementById('evoBlocksWrap');
+      if (!wrap) return;
+      wrap.innerHTML = activeEvoDraft.blocks.map((b, i) => `
+        <div class="evo-block">
+          <div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">
+            <div style="display:flex; align-items:center; gap:8px; flex:1; min-width:180px;">
+              <span class="badge badge-muted">#${i + 1}</span>
+              ${renderCustomDropdown({
+                id: `blk_cat_${i}`,
+                value: b.category,
+                options: CONDUCT_CATEGORIES.map(c => ({ value: c, label: c })),
+                onSelectFn: 'onEvoBlockCatChange'
+              })}
+            </div>
+            <div style="display:flex; gap:6px;">
+              <button type="button" class="btn btn-xs mic-btn ${activeMicTargetId === `blk_desc_${i}` ? 'recording' : ''}" onclick="toggleVoiceDictation('blk_desc_${i}', ${i})" title="Ditar por voz">🎙️</button>
+              <button type="button" class="btn btn-xs btn-danger" onclick="removeEvoBlock(${i})" title="Remover bloco">✕</button>
+            </div>
+          </div>
+          <div class="evo-block-row">
+            <textarea id="blk_desc_${i}" class="textarea" style="flex:1; min-height:58px;" placeholder="Descreva a conduta, avaliação ou exercício..."
+              oninput="activeEvoDraft.blocks[${i}].desc=this.value; refreshEvoPreview();">${esc(b.desc)}</textarea>
+            <div class="dose-box">
+              <div class="field-label" style="margin-bottom:4px;">Séries / Rep. / Tempo</div>
+              <input type="text" class="input" placeholder="Ex: 3x12 ou 3x30s" value="${esc(b.dose)}"
+                oninput="activeEvoDraft.blocks[${i}].dose=this.value; refreshEvoPreview();" />
+            </div>
+          </div>
+        </div>
+      `).join('');
+    }
+
+    function refreshEvoPreview() {
+      const box = document.getElementById('evoLivePreview');
+      if (box && activeEvoDraft) box.textContent = buildEvolutionNarrative(activeEvoDraft);
+    }
+
+    function renderEvolutionEditor(container) {
+      const ev = activeEvoDraft;
+      const sectorConducts = DB.conducts.filter(c => c.sector === ev.sector);
+      const quickOptions = (sectorConducts.length ? sectorConducts : DB.conducts).map(c => ({
+        value: c.id,
+        label: `${c.title}${c.dose ? ` (${c.dose})` : ''}`
+      }));
+
+      container.innerHTML = `
+        <div class="evo-section">
+          <div class="evo-section-title">1. Identificação do Atendimento</div>
+          <div class="form-grid-3">
+            <div class="field">
+              <label class="field-label">Paciente <span class="req">*</span></label>
+              ${renderCustomDropdown({
+                id: 'evo_pat',
+                value: ev.patientId,
+                options: DB.patients.map(p => ({ value: p.id, label: p.name })),
+                onSelectFn: 'onEvoDraftPatientChange'
+              })}
+            </div>
+            <div class="field">
+              <label class="field-label">Especialidade <span class="req">*</span></label>
+              ${renderCustomDropdown({
+                id: 'evo_ed_sec',
+                value: ev.sector,
+                options: SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` })),
+                onSelectFn: 'onEvoDraftSectorChange'
+              })}
+            </div>
+            <div class="form-grid-2">
+              <div class="field">
+                <label class="field-label">Data <span class="req">*</span></label>
+                <input type="date" class="input" value="${esc(ev.date)}" oninput="activeEvoDraft.date=this.value; refreshEvoPreview();" />
+              </div>
+              <div class="field">
+                <label class="field-label">Horário <span class="req">*</span></label>
+                <input type="time" class="input" value="${esc(ev.time)}" oninput="activeEvoDraft.time=this.value; refreshEvoPreview();" />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="evo-section">
+          <div class="evo-section-title">2. Chegada, Sinais Vitais & Avaliação</div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Estado Geral (BEG/REG) <span class="req">*</span></label>
+              ${renderCustomDropdown({
+                id: 'evo_state',
+                value: ev.generalState,
+                options: GENERAL_STATES.map(x => ({ value: x, label: x })),
+                onSelectFn: 'onEvoDraftStateChange'
+              })}
+            </div>
+            <div class="field">
+              <label class="field-label">Auxílio de Dispositivo de Marcha <span class="req">*</span></label>
+              ${renderCustomDropdown({
+                id: 'evo_gait',
+                value: ev.gaitDevice,
+                options: GAIT_DEVICES.map(x => ({ value: x, label: x })),
+                onSelectFn: 'onEvoDraftGaitChange'
+              })}
+            </div>
+          </div>
+
+          <div class="form-grid-3" style="margin-top:8px;">
+            <div class="field">
+              <label class="field-label">
+                <span>PA Inicial (PAi) mmHg <span class="req">*</span></span>
+                <span id="pa_warn_pai" class="badge badge-danger" style="display:none; font-size:10px;">PA Elevada</span>
+              </label>
+              <input id="inp_evo_pai" type="text" inputmode="numeric" class="input" placeholder="Ex: 120/80" value="${esc(ev.pai)}" oninput="maskPAField(this, 'pai')" />
+            </div>
+            <div class="field">
+              <label class="field-label">
+                <span>PA Final (PAf) mmHg <span class="req">*</span></span>
+                <span id="pa_warn_paf" class="badge badge-danger" style="display:none; font-size:10px;">PA Elevada</span>
+              </label>
+              <input id="inp_evo_paf" type="text" inputmode="numeric" class="input" placeholder="Ex: 130/80" value="${esc(ev.paf)}" oninput="maskPAField(this, 'paf')" />
+            </div>
+            <div class="form-grid-2">
+              <div class="field"><label class="field-label">FC (bpm)</label><input type="text" inputmode="numeric" class="input" placeholder="72" value="${esc(ev.fc)}" oninput="activeEvoDraft.fc=this.value; refreshEvoPreview();" /></div>
+              <div class="field"><label class="field-label">FR (irpm)</label><input type="text" inputmode="numeric" class="input" placeholder="16" value="${esc(ev.fr)}" oninput="activeEvoDraft.fr=this.value; refreshEvoPreview();" /></div>
+            </div>
+          </div>
+
+          <div class="form-grid-3">
+            <div class="field"><label class="field-label">SpO2 (%)</label><input type="text" inputmode="numeric" class="input" placeholder="98" value="${esc(ev.spo2)}" oninput="activeEvoDraft.spo2=this.value; refreshEvoPreview();" /></div>
+            <div class="field"><label class="field-label">EVA (Dor 0–10)</label><input type="text" inputmode="numeric" class="input" placeholder="0" value="${esc(ev.eva)}" oninput="activeEvoDraft.eva=this.value; refreshEvoPreview();" /></div>
+            <div class="field">
+              <label class="field-label"><span>Ausculta / Goniometria / Achados</span>
+                <button type="button" class="btn btn-xs mic-btn ${activeMicTargetId === 'evo_exam' ? 'recording' : ''}" onclick="toggleVoiceDictation('evo_exam', 'exam')">🎙️</button>
+              </label>
+              <input id="evo_exam" type="text" class="input" placeholder="Ex: MV+ sem RA, flexão ombro 150°" value="${esc(ev.examNotes)}" oninput="activeEvoDraft.examNotes=this.value; refreshEvoPreview();" />
+            </div>
+          </div>
+        </div>
+
+        <div class="evo-section">
+          <div class="evo-section-title">
+            <span>3. Condutas, Avaliações & Exercícios (ordem cronológica)</span>
+            <button type="button" class="btn btn-xs btn-primary" onclick="addEvoBlock()">+ Adicionar Bloco</button>
+          </div>
+          ${quickOptions.length ? `
+            <div class="field" style="margin-bottom:12px;">
+              <label class="field-label">Inserir rapidamente da biblioteca de Condutas:</label>
+              ${renderCustomDropdown({
+                id: 'quick_cond',
+                value: '',
+                placeholder: '➕ Escolher conduta pronta para adicionar...',
+                options: quickOptions,
+                onSelectFn: 'onQuickConductPick'
+              })}
+            </div>
+          ` : ''}
+          <div id="evoBlocksWrap"></div>
+        </div>
+
+        <div class="evo-section">
+          <div class="evo-section-title">4. Desfecho / Intercorrências & Prévia Pronta</div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Modelo rápido de desfecho</label>
+              ${renderCustomDropdown({
+                id: 'evo_out_sel',
+                value: ev.outcome,
+                options: OUTCOMES.map(o => ({ value: o, label: o })),
+                onSelectFn: 'onEvoDraftOutcomeChange'
+              })}
+            </div>
+            <div class="field">
+              <label class="field-label">Desfecho / Intercorrências <span class="req">*</span></label>
+              <input id="evoOutcomeCustom" type="text" class="input" value="${esc(ev.outcome)}" oninput="activeEvoDraft.outcome=this.value; refreshEvoPreview();" />
+            </div>
+          </div>
+          <div class="field" style="margin-top:8px;">
+            <label class="field-label">Prévia em tempo real (com assinatura fixa)</label>
+            <div class="evo-preview-box" id="evoLivePreview"></div>
+          </div>
+          <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap; margin-top:12px;">
+            <button type="button" class="btn" onclick="copyTextSafe(buildEvolutionNarrative(activeEvoDraft))">📋 Copiar Prévia</button>
+            <button type="button" class="btn" onclick="saveEvolution(true)">💾 Salvar Rascunho</button>
+            <button type="button" class="btn btn-primary" onclick="saveEvolution(false)">✅ Finalizar & Salvar</button>
+          </div>
+        </div>
+      `;
+
+      renderEvoBlocksList();
+      updatePAAlert('pai', ev.pai);
+      updatePAAlert('paf', ev.paf);
+      refreshEvoPreview();
+    }
+
+    function saveEvolution(asDraft) {
+      const ev = activeEvoDraft;
+      if (!ev) return;
+
+      if (!asDraft) {
+        const missing = [];
+        if (!ev.patientId) missing.push('Paciente');
+        if (!ev.generalState) missing.push('Estado Geral');
+        if (!ev.gaitDevice) missing.push('Dispositivo de Marcha');
+        if (!ev.pai || !ev.pai.includes('/')) missing.push('PA Inicial (PAi)');
+        if (!ev.paf || !ev.paf.includes('/')) missing.push('PA Final (PAf)');
+        if (!ev.outcome || !ev.outcome.trim()) missing.push('Desfecho / Intercorrências');
+
+        if (missing.length) {
+          showToast(`Preencha os campos obrigatórios: ${missing.join(', ')}.`, 'err');
+          if (!ev.pai || !ev.pai.includes('/')) document.getElementById('inp_evo_pai')?.classList.add('invalid');
+          if (!ev.paf || !ev.paf.includes('/')) document.getElementById('inp_evo_paf')?.classList.add('invalid');
+          return;
+        }
+      }
+
+      const pat = getPatient(ev.patientId);
+      ev.patientNameSnapshot = pat ? pat.name : (ev.patientNameSnapshot || 'Paciente');
+      ev.isDraft = Boolean(asDraft);
+      ev.text = buildEvolutionNarrative(ev);
+
+      if (ev.id) {
+        const idx = DB.evolutions.findIndex(x => x.id === ev.id);
+        if (idx >= 0) DB.evolutions[idx] = ev;
+      } else {
+        ev.id = uid('evo');
+        DB.evolutions.unshift(ev);
+      }
+
+      if (ev.linkedApptId && !asDraft) {
+        const appt = DB.appointments.find(a => a.id === ev.linkedApptId);
+        if (appt) appt.checks.evolved = true;
+      }
+
+      saveDB();
+      activeEvoDraft = null;
+      showToast(asDraft ? 'Rascunho salvo!' : 'Evolução finalizada e salva!');
+      renderCurrentView();
+    }
+
+    /* Web Speech API Voice Dictation (pt-BR) */
+    function stopVoiceDictation() {
+      if (speechRec) {
+        try { speechRec.stop(); } catch (_) {}
+        speechRec = null;
+      }
+      activeMicTargetId = null;
+    }
+
+    function toggleVoiceDictation(targetId, blockIdxOrExam) {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        showToast('Seu navegador não suporta ditado por voz nativo.', 'warn');
+        return;
+      }
+      if (activeMicTargetId === targetId) {
+        stopVoiceDictation();
+        renderEvoBlocksList();
+        return;
+      }
+      stopVoiceDictation();
+      activeMicTargetId = targetId;
+      speechRec = new SR();
+      speechRec.lang = 'pt-BR';
+      speechRec.interimResults = false;
+      speechRec.onresult = (event) => {
+        const transcript = event.results[0][0].transcript;
+        if (blockIdxOrExam === 'exam') {
+          activeEvoDraft.examNotes = `${activeEvoDraft.examNotes ? activeEvoDraft.examNotes + ' ' : ''}${transcript}`;
+          const el = document.getElementById('evo_exam');
+          if (el) el.value = activeEvoDraft.examNotes;
+        } else if (typeof blockIdxOrExam === 'number' && activeEvoDraft.blocks[blockIdxOrExam]) {
+          const cur = activeEvoDraft.blocks[blockIdxOrExam].desc;
+          activeEvoDraft.blocks[blockIdxOrExam].desc = `${cur ? cur + ' ' : ''}${transcript}`;
+          const el = document.getElementById(`blk_desc_${blockIdxOrExam}`);
+          if (el) el.value = activeEvoDraft.blocks[blockIdxOrExam].desc;
+        }
+        refreshEvoPreview();
+        showToast('Ditado inserido!');
+      };
+      speechRec.onerror = () => { stopVoiceDictation(); renderEvoBlocksList(); };
+      speechRec.onend = () => { stopVoiceDictation(); renderEvoBlocksList(); };
+      try {
+        speechRec.start();
+        showToast('Ouvindo... fale sua conduta.');
+        renderEvoBlocksList();
+      } catch (e) {
+        stopVoiceDictation();
+      }
+    }
+
+    /* ==========================================================================
+       VIEW 5: CONDUTAS (MINIMIZADAS POR PADRÃO, BUSCA INTERNA, SEM CÓDIGO HEX)
+       ========================================================================== */
+    function onCondCatChange(val) {
+      condCatFilter = val;
+      renderCondutasBody();
+    }
+
+    function toggleCondSector(secId) {
+      openConductSectors[secId] = !openConductSectors[secId];
+      renderCondutasBody();
+    }
+
+    function renderCondutas(container) {
+      container.innerHTML = `
+        <div class="toolbar">
+          <input type="text" class="input" style="max-width:300px;" placeholder="🔍 Pesquisar condutas..." value="${esc(condSearch)}" oninput="condSearch=this.value; renderCondutasBody();" />
+          <div class="toolbar-group">
+            ${renderCustomDropdown({
+              id: 'cond_cat',
+              value: condCatFilter,
+              options: [{ value: 'ALL', label: 'Todas as demandas' }, ...CONDUCT_CATEGORIES.map(c => ({ value: c, label: c }))],
+              onSelectFn: 'onCondCatChange'
+            })}
+            <button class="btn btn-icon" title="Alternar agrupamento por especialidade" onclick="condGroupBySector=!condGroupBySector; renderCondutasBody();">⋯</button>
+          </div>
+        </div>
+        <div id="condutasBody"></div>
+      `;
+      renderCondutasBody();
+    }
+
+    function renderCondutasBody() {
+      const box = document.getElementById('condutasBody');
+      if (!box) return;
+      const q = condSearch.trim().toLowerCase();
+
+      const filtered = DB.conducts.filter(c => {
+        if (condCatFilter !== 'ALL' && c.category !== condCatFilter) return false;
+        if (!q) return true;
+        return c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q) || c.category.toLowerCase().includes(q) || c.sector.toLowerCase().includes(q);
+      });
+
+      if (!condGroupBySector) {
+        if (!filtered.length) {
+          box.innerHTML = `<div class="empty-state"><div class="empty-icon">💪</div><strong>Nenhuma conduta encontrada.</strong></div>`;
+          return;
+        }
+        box.innerHTML = `<div class="cards-grid">${filtered.map(renderConductCardHtml).join('')}</div>`;
+        return;
+      }
+
+      box.innerHTML = SECTORS.map(sec => {
+        const itemsAll = filtered.filter(c => c.sector === sec.id);
+        const innerQ = (condInnerSearch[sec.id] || '').trim().toLowerCase();
+        const items = innerQ ? itemsAll.filter(c => c.title.toLowerCase().includes(innerQ) || c.desc.toLowerCase().includes(innerQ)) : itemsAll;
+        const isOpen = Boolean(openConductSectors[sec.id]);
+
+        return `
+          <div class="acc-item ${isOpen ? 'open' : ''}">
+            <button type="button" class="acc-head" onclick="toggleCondSector('${sec.id}')">
+              <span class="acc-head-left">
+                <span>${sec.icon}</span>
+                <span>${esc(sec.id)}</span>
+                <span class="badge ${sec.cls}">${itemsAll.length}</span>
+              </span>
+              <span class="acc-chevron">▼</span>
+            </button>
+            <div class="acc-body">
+              <div style="margin:11px 0;">
+                <input type="text" class="input" placeholder="🔎 Filtrar dentro de ${esc(sec.id)}..." value="${esc(condInnerSearch[sec.id] || '')}"
+                  oninput="condInnerSearch['${sec.id}']=this.value; updateInnerConductList('${sec.id}');" />
+              </div>
+              <div id="cond_inner_${sec.id.replace(/\s+/g, '_')}">
+                ${items.length ? `<div class="cards-grid">${items.map(renderConductCardHtml).join('')}</div>` : `<div style="font-size:12.5px; color:var(--muted); padding:8px 0;">Nenhuma conduta cadastrada neste filtro.</div>`}
+              </div>
+            </div>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function updateInnerConductList(secId) {
+      const el = document.getElementById(`cond_inner_${secId.replace(/\s+/g, '_')}`);
+      if (!el) return;
+      const q = condSearch.trim().toLowerCase();
+      const innerQ = (condInnerSearch[secId] || '').trim().toLowerCase();
+      const items = DB.conducts.filter(c => {
+        if (c.sector !== secId) return false;
+        if (condCatFilter !== 'ALL' && c.category !== condCatFilter) return false;
+        if (q && !(c.title.toLowerCase().includes(q) || c.desc.toLowerCase().includes(q))) return false;
+        if (innerQ && !(c.title.toLowerCase().includes(innerQ) || c.desc.toLowerCase().includes(innerQ))) return false;
+        return true;
+      });
+      el.innerHTML = items.length ? `<div class="cards-grid">${items.map(renderConductCardHtml).join('')}</div>` : `<div style="font-size:12.5px; color:var(--muted); padding:8px 0;">Nenhuma conduta encontrada.</div>`;
+    }
+
+    function renderConductCardHtml(c) {
+      return `
+        <article class="clinical-item" style="display:flex; flex-direction:column; justify-content:space-between; gap:9px;">
+          <div>
+            <div style="display:flex; justify-content:space-between; gap:6px; flex-wrap:wrap; margin-bottom:5px;">
+              <span class="badge badge-muted">${esc(c.category)}</span>
+              ${c.dose ? `<span class="badge badge-time">${esc(c.dose)}</span>` : ''}
+            </div>
+            <div style="font-weight:800; font-size:14px;">${esc(c.title)}</div>
+            <div style="font-size:12.5px; color:var(--text-2); margin-top:4px;">${esc(c.desc || 'Sem descrição detalhada.')}</div>
+          </div>
+          <div style="display:flex; gap:6px; justify-content:flex-end;">
+            <button class="btn btn-xs" onclick="copyTextSafe('${esc(c.title)}${c.dose ? ` (${esc(c.dose)})` : ''}')">📋 Copiar</button>
+            <button class="btn btn-xs" onclick="openConductModal('${c.id}')">✏️</button>
+            <button class="btn btn-xs btn-danger" onclick="askDeleteConduct('${c.id}')">🗑️</button>
+          </div>
+        </article>
+      `;
+    }
+
+    /* ==========================================================================
+       VIEW 6: PROJETOS (2 NÍVEIS: LISTA DE PROJETOS -> ENTRAR -> PACIENTES)
+       SEM LOCAL E SEM ESPECIALIDADE
+       ========================================================================== */
+    function openProjectView(projectId) {
+      activeProjectId = projectId;
+      renderCurrentView();
+    }
+
+    function renderProjetos(container) {
+      if (activeProjectId) {
+        const proj = DB.projects.find(p => p.id === activeProjectId);
+        if (!proj) { activeProjectId = null; renderProjetos(container); return; }
+        const pats = getProjectPatients(proj.id);
+
+        container.innerHTML = `
+          <div class="toolbar">
+            <button class="btn btn-sm" onclick="activeProjectId=null; renderCurrentView();">← Voltar aos Projetos</button>
+            <div class="toolbar-group">
+              <button class="btn btn-sm" onclick="openProjectModal('${proj.id}')">✏️ Editar Projeto</button>
+              <button class="btn btn-sm btn-danger" onclick="askDeleteProject('${proj.id}')">🗑️ Excluir Projeto</button>
+            </div>
+          </div>
+
+          <section class="card" style="margin-bottom:14px; border-left:4px solid var(--accent);">
+            <div class="clinical-kicker" style="color:var(--accent-text);">🎯 Objetivo do Projeto</div>
+            <div class="clinical-text" style="margin-bottom:8px;">${esc(proj.objective || 'Sem objetivo definido.')}</div>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              ${proj.schedule ? `<span class="badge badge-time">🕒 ${esc(proj.schedule)}</span>` : ''}
+              ${proj.advisor ? `<span class="badge badge-muted">👨‍🏫 Orientador: ${esc(proj.advisor)}</span>` : ''}
+              <span class="badge badge-muted">👥 ${pats.length} paciente(s)</span>
+            </div>
+          </section>
+
+          ${pats.length ? `<div class="cards-grid">${pats.map(p => renderPatientSummaryCard(p)).join('')}</div>` : `
+            <div class="empty-state">
+              <div class="empty-icon">👥</div>
+              <strong>Nenhum paciente cadastrado neste projeto ainda.</strong>
+              <button class="btn btn-primary btn-sm" onclick="openPatientModal(null, '${proj.id}')">+ Adicionar Paciente ao Projeto</button>
+            </div>
+          `}
+        `;
+        return;
+      }
+
+      if (!DB.projects.length) {
+        container.innerHTML = `
+          <div class="empty-state">
+            <div class="empty-icon">🎓</div>
+            <strong>Nenhum projeto de extensão cadastrado.</strong>
+            <p style="font-size:12.5px;">Crie projetos extras da faculdade para organizar os pacientes atendidos fora do estágio.</p>
+            <button class="btn btn-primary btn-sm" onclick="openProjectModal()">+ Criar Primeiro Projeto</button>
+          </div>
+        `;
+        return;
+      }
+
+      container.innerHTML = `
+        <div class="cards-grid">
+          ${DB.projects.map(pr => {
+            const count = getProjectPatients(pr.id).length;
+            return `
+              <article class="card" style="display:flex; flex-direction:column; justify-content:space-between; gap:12px; cursor:pointer;" onclick="openProjectView('${pr.id}')">
+                <div>
+                  <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:8px;">
+                    <h3 style="font-size:16px; font-weight:800;">🎓 ${esc(pr.name)}</h3>
+                    <span class="badge badge-time">${count} pac.</span>
+                  </div>
+                  <div class="clinical-item" style="margin-top:10px; padding:10px 12px;">
+                    <div class="clinical-kicker">Objetivo do Projeto</div>
+                    <div class="clinical-text" style="font-size:12.5px;">${esc(pr.objective || 'Sem objetivo informado.')}</div>
+                  </div>
+                  <div style="display:flex; gap:6px; flex-wrap:wrap; margin-top:9px;">
+                    ${pr.schedule ? `<span class="badge badge-muted">🕒 ${esc(pr.schedule)}</span>` : ''}
+                    ${pr.advisor ? `<span class="badge badge-muted">👨‍🏫 ${esc(pr.advisor)}</span>` : ''}
+                  </div>
+                </div>
+                <div style="display:flex; gap:7px;" onclick="event.stopPropagation()">
+                  <button class="btn btn-primary btn-sm" style="flex:1;" onclick="openProjectView('${pr.id}')">Abrir Projeto ›</button>
+                  <button class="btn btn-sm" onclick="openProjectModal('${pr.id}')" title="Editar">✏️</button>
+                  <button class="btn btn-sm btn-danger" onclick="askDeleteProject('${pr.id}')" title="Excluir">🗑️</button>
+                </div>
+              </article>
+            `;
+          }).join('')}
+        </div>
+      `;
+    }
+
+    /* ==========================================================================
+       VIEW 7: CONFIG & BACKUP
+       ========================================================================== */
+    function renderConfig(container) {
+      container.innerHTML = `
+        <div class="cards-grid">
+          <div class="card">
+            <h3 class="card-title" style="margin-bottom:10px;">👤 Acadêmico & Aparência</h3>
+            <p style="font-size:13px; color:var(--text-2); margin-bottom:12px;">
+              <strong>Pedro Henrique Hespanhol</strong><br/>
+              RA: 114490 • Assinatura fixa em todas as evoluções.
+            </p>
+            <button class="btn btn-primary btn-sm" onclick="toggleTheme()">
+              ${DB.theme === 'dark' ? '☀️ Mudar para Modo Claro' : '🌙 Mudar para Modo Escuro'}
+            </button>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title" style="margin-bottom:10px;">💾 Backup Local (Offline)</h3>
+            <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">
+              Último backup: ${DB.lastBackup ? esc(DB.lastBackup) : 'Ainda não realizado'}.
+            </p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-primary btn-sm" onclick="exportBackupJSON()">⬇️ Exportar JSON</button>
+              <button class="btn btn-sm" onclick="document.getElementById('importFile').click()">⬆️ Importar JSON</button>
+              <input id="importFile" type="file" accept=".json" style="display:none;" onchange="importBackupJSON(this)" />
+            </div>
+          </div>
+
+          <div class="card">
+            <h3 class="card-title" style="margin-bottom:10px;">🛠️ Manutenção de Dados</h3>
+            <p style="font-size:12.5px; color:var(--muted); margin-bottom:12px;">
+              Restaure exemplos para testar ou limpe tudo para começar seu estágio do zero.
+            </p>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <button class="btn btn-sm" onclick="askRestoreDemo()">🔄 Restaurar Dados Demo</button>
+              <button class="btn btn-sm btn-danger" onclick="askResetAllData()">🗑️ Zerar Todos os Dados</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function exportBackupJSON() {
+      DB.lastBackup = new Date().toLocaleString('pt-BR');
+      saveDB();
+      const blob = new Blob([JSON.stringify(DB, null, 2)], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `clinica_pratica_backup_${todayISO()}.json`;
+      a.click();
+      URL.revokeObjectURL(url);
+      showToast('Backup JSON baixado com sucesso!');
+      renderCurrentView();
+    }
+
+    function importBackupJSON(input) {
+      const file = input.files && input.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = () => {
+        try {
+          const parsed = JSON.parse(reader.result);
+          DB = sanitizeDB(parsed);
+          saveDB();
+          applyTheme();
+          showToast('Backup importado com sucesso!');
+          renderCurrentView();
+        } catch (err) {
+          showToast('Arquivo JSON inválido.', 'err');
+        }
+      };
+      reader.readAsText(file);
+    }
+
+    /* ==========================================================================
+       CRUD MODALS: PATIENT, APPOINTMENT, CONDUCT, PROJECT
+       ========================================================================== */
+    function openModal({ title, body, footer = '', size = '' }) {
+      const root = document.getElementById('modalRoot');
+      root.innerHTML = `
+        <div class="modal-backdrop" onclick="if(event.target===this) closeModal()">
+          <div class="modal-box ${size === 'lg' ? 'modal-lg' : size === 'sm' ? 'modal-sm' : ''}">
+            <div class="modal-head">
+              <div class="modal-title">${esc(title)}</div>
+              <button type="button" class="btn btn-icon btn-ghost" onclick="closeModal()" aria-label="Fechar">✕</button>
+            </div>
+            <div class="modal-body">${body}</div>
+            ${footer ? `<div class="modal-foot">${footer}</div>` : ''}
+          </div>
+        </div>
+      `;
+    }
+
+    function closeModal() {
+      const root = document.getElementById('modalRoot');
+      if (root) root.innerHTML = '';
+    }
+
+    /* Mandatory Confirmation Modal (NEVER uses confirm()) */
+    let pendingConfirmAction = null;
+    function openConfirmModal(title, message, onConfirm) {
+      pendingConfirmAction = onConfirm;
+      const root = document.getElementById('confirmRoot');
+      root.innerHTML = `
+        <div class="modal-backdrop confirm-layer" onclick="if(event.target===this) closeConfirmModal()">
+          <div class="modal-box modal-sm">
+            <div class="modal-head">
+              <div class="modal-title">⚠️ ${esc(title)}</div>
+              <button type="button" class="btn btn-icon btn-ghost" onclick="closeConfirmModal()">✕</button>
+            </div>
+            <div class="modal-body">
+              <p style="font-size:13.5px; color:var(--text-2); line-height:1.5;">${esc(message)}</p>
+            </div>
+            <div class="modal-foot">
+              <button type="button" class="btn btn-sm" onclick="closeConfirmModal()">Cancelar</button>
+              <button type="button" class="btn btn-sm btn-danger" onclick="executeConfirmModal()">Sim, confirmar</button>
+            </div>
+          </div>
+        </div>
+      `;
+    }
+
+    function closeConfirmModal() {
+      pendingConfirmAction = null;
+      const root = document.getElementById('confirmRoot');
+      if (root) root.innerHTML = '';
+    }
+
+    function executeConfirmModal() {
+      const fn = pendingConfirmAction;
+      closeConfirmModal();
+      if (typeof fn === 'function') fn();
+    }
+
+    /* Rotation Shortcut Helper */
+    function applyRotationShortcut(months) {
+      const startEl = document.getElementById('pf_rotStart');
+      const endEl = document.getElementById('pf_rotEnd');
+      if (!startEl || !endEl) return;
+      const base = startEl.value || todayISO();
+      startEl.value = base;
+      const [y, m, d] = base.split('-').map(Number);
+      const endDt = new Date(y, m - 1 + months, d);
+      endEl.value = `${endDt.getFullYear()}-${String(endDt.getMonth() + 1).padStart(2, '0')}-${String(endDt.getDate()).padStart(2, '0')}`;
+    }
+
+    function openPatientModal(patientId = null, projectId = null) {
+      const pat = patientId ? getPatient(patientId) : null;
+      const isProj = Boolean(projectId || (pat && pat.projectId));
+      const targetProjId = projectId || (pat ? pat.projectId : null);
+
+      openModal({
+        title: pat ? '✏️ Editar Paciente' : (isProj ? '🎓 Novo Paciente no Projeto' : '👥 Novo Paciente'),
+        size: 'lg',
+        body: `
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Nome completo <span class="req">*</span></label>
+              <input id="pf_name" type="text" class="input" placeholder="Ex: Maria da Silva" value="${esc(pat ? pat.name : '')}" />
+            </div>
+            ${!isProj ? `
+              <div class="field">
+                <label class="field-label">Especialidade <span class="req">*</span></label>
+                ${renderCustomDropdown({
+                  id: 'pf_sector',
+                  value: pat ? pat.sector : 'Musculoesquelética',
+                  options: SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` }))
+                })}
+              </div>
+            ` : `
+              <div class="field">
+                <label class="field-label">Supervisor / Orientador</label>
+                <input id="pf_sup" type="text" class="input" placeholder="Nome do docente" value="${esc(pat ? pat.supervisor : '')}" />
+              </div>
+            `}
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Código CIF</label>
+              <input id="pf_cif" type="text" class="input" placeholder="Ex: b28016 / d450" value="${esc(pat ? pat.cif : '')}" />
+            </div>
+            ${!isProj ? `
+              <div class="field">
+                <label class="field-label">Supervisor</label>
+                <input id="pf_sup" type="text" class="input" placeholder="Ex: Prof. Dr. Marcos" value="${esc(pat ? pat.supervisor : '')}" />
+              </div>
+            ` : `<div></div>`}
+          </div>
+
+          ${!isProj ? `
+            <div class="field">
+              <label class="field-label">
+                <span>Período do Rodízio</span>
+                <span style="display:flex; gap:5px; flex-wrap:wrap;">
+                  <button type="button" class="btn btn-xs" onclick="applyRotationShortcut(1)">1 mês</button>
+                  <button type="button" class="btn btn-xs" onclick="applyRotationShortcut(2)">2 meses</button>
+                  <button type="button" class="btn btn-xs" onclick="applyRotationShortcut(3)">3 meses</button>
+                  <button type="button" class="btn btn-xs" onclick="applyRotationShortcut(6)">Semestre</button>
+                </span>
+              </label>
+              <div class="form-grid-2">
+                <input id="pf_rotStart" type="date" class="input" value="${esc(pat ? pat.rotationStart : todayISO())}" />
+                <input id="pf_rotEnd" type="date" class="input" value="${esc(pat ? pat.rotationEnd : addDaysISO(todayISO(), 60))}" />
+              </div>
+            </div>
+          ` : ''}
+
+          <div class="field">
+            <label class="field-label">1º Destaque — Disfunções / Quadro Clínico</label>
+            <textarea id="pf_dys" class="textarea" placeholder="Principal disfunção, queixa e quadro clínico...">${esc(pat ? pat.dysfunction : '')}</textarea>
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Objetivo Funcional</label>
+              <textarea id="pf_fgoal" class="textarea" placeholder="O que o paciente deseja realizar no dia a dia...">${esc(pat ? pat.functionalGoal : '')}</textarea>
+            </div>
+            <div class="field">
+              <label class="field-label">Objetivo Fisioterapêutico</label>
+              <textarea id="pf_pgoal" class="textarea" placeholder="Metas biomecânicas/clínicas da fisioterapia...">${esc(pat ? pat.physioGoal : '')}</textarea>
+            </div>
+          </div>
+
+          <div class="field">
+            <label class="field-label">Necessidade Terapêutica (ex.: fortalecimento, alongamento, mobilidade)</label>
+            <input id="pf_need" type="text" class="input" placeholder="Ex: Fortalecimento de manguito, mobilidade escapular..." value="${esc(pat ? pat.need : '')}" />
+          </div>
+
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Diagnóstico Fisioterapêutico</label>
+              <textarea id="pf_diag" class="textarea" placeholder="Diagnóstico cinético-funcional...">${esc(pat ? pat.physioDiagnosis : '')}</textarea>
+            </div>
+            <div class="field">
+              <label class="field-label">Condutas Planejadas</label>
+              <textarea id="pf_cond" class="textarea" placeholder="Lista de condutas planejadas para o paciente...">${esc(pat ? pat.plannedConducts : '')}</textarea>
+            </div>
+          </div>
+        `,
+        footer: `
+          <button type="button" class="btn btn-sm" onclick="closeModal()">Cancelar</button>
+          <button type="button" class="btn btn-primary" onclick="savePatientForm(${pat ? `'${pat.id}'` : 'null'}, ${targetProjId ? `'${targetProjId}'` : 'null'})">💾 Salvar Paciente</button>
+        `
+      });
+    }
+
+    function savePatientForm(patientId, projectId) {
+      const nameEl = document.getElementById('pf_name');
+      const name = (nameEl ? nameEl.value : '').trim();
+      if (!name) {
+        if (nameEl) { nameEl.classList.add('invalid'); nameEl.focus(); }
+        showToast('Informe o nome do paciente.', 'err');
+        return;
+      }
+
+      const data = {
+        id: patientId || uid('pat'),
+        name,
+        sector: projectId ? 'Musculoesquelética' : getDropdownValue('pf_sector', 'Musculoesquelética'),
+        cif: (document.getElementById('pf_cif')?.value || '').trim(),
+        supervisor: (document.getElementById('pf_sup')?.value || '').trim(),
+        rotationStart: document.getElementById('pf_rotStart')?.value || '',
+        rotationEnd: document.getElementById('pf_rotEnd')?.value || '',
+        dysfunction: (document.getElementById('pf_dys')?.value || '').trim(),
+        functionalGoal: (document.getElementById('pf_fgoal')?.value || '').trim(),
+        physioGoal: (document.getElementById('pf_pgoal')?.value || '').trim(),
+        need: (document.getElementById('pf_need')?.value || '').trim(),
+        physioDiagnosis: (document.getElementById('pf_diag')?.value || '').trim(),
+        plannedConducts: (document.getElementById('pf_cond')?.value || '').trim(),
+        projectId: projectId || null,
+        createdAt: patientId ? (getPatient(patientId)?.createdAt || Date.now()) : Date.now()
+      };
+
+      if (patientId) {
+        const idx = DB.patients.findIndex(p => p.id === patientId);
+        if (idx >= 0) DB.patients[idx] = data;
+      } else {
+        DB.patients.unshift(data);
+      }
+
+      saveDB();
+      closeModal();
+      showToast(patientId ? 'Ficha atualizada!' : 'Paciente cadastrado com sucesso!');
+      renderCurrentView();
+    }
+
+    function openApptModal(defaultDate = null, apptId = null) {
+      const stagePats = getStagePatients();
+      if (!stagePats.length) {
+        showToast('Cadastre um paciente de estágio antes de agendar.', 'warn');
+        openPatientModal();
+        return;
+      }
+      const appt = apptId ? DB.appointments.find(a => a.id === apptId) : null;
+      const selPat = appt ? appt.patientId : stagePats[0].id;
+      const selSec = appt ? appt.sector : (getPatient(selPat)?.sector || 'Musculoesquelética');
+
+      openModal({
+        title: appt ? '✏️ Editar Agendamento' : '📅 Novo Agendamento',
+        body: `
+          <div class="field">
+            <label class="field-label">Paciente <span class="req">*</span></label>
+            ${renderCustomDropdown({
+              id: 'ap_pat',
+              value: selPat,
+              options: stagePats.map(p => ({ value: p.id, label: p.name })),
+              onSelectFn: 'onApptModalPatientPick'
+            })}
+          </div>
+          <div class="form-grid-3">
+            <div class="field">
+              <label class="field-label">Data <span class="req">*</span></label>
+              <input id="ap_date" type="date" class="input" value="${esc(appt ? appt.date : (defaultDate || todayISO()))}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Horário <span class="req">*</span></label>
+              <input id="ap_time" type="time" class="input" value="${esc(appt ? appt.time : '08:00')}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Especialidade</label>
+              ${renderCustomDropdown({
+                id: 'ap_sec',
+                value: selSec,
+                options: SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` }))
+              })}
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label">Plano do Dia</label>
+            <textarea id="ap_plan" class="textarea" placeholder="O que será feito neste atendimento...">${esc(appt ? appt.plan : '')}</textarea>
+          </div>
+        `,
+        footer: `
+          <button type="button" class="btn btn-sm" onclick="closeModal()">Cancelar</button>
+          <button type="button" class="btn btn-primary" onclick="saveApptForm(${appt ? `'${appt.id}'` : 'null'})">💾 Salvar Agendamento</button>
+        `
+      });
+    }
+
+    function onApptModalPatientPick(patId) {
+      const p = getPatient(patId);
+      if (p) {
+        const sm = sectorMeta(p.sector);
+        selectCustomDropdown('ap_sec', sm.id, `${sm.icon} ${sm.id}`, '');
+      }
+    }
+
+    function saveApptForm(apptId) {
+      const patId = getDropdownValue('ap_pat', '');
+      const date = document.getElementById('ap_date')?.value || todayISO();
+      const time = document.getElementById('ap_time')?.value || '08:00';
+      const sector = getDropdownValue('ap_sec', 'Musculoesquelética');
+      const plan = (document.getElementById('ap_plan')?.value || '').trim();
+
+      if (!patId) { showToast('Selecione um paciente.', 'err'); return; }
+
+      if (apptId) {
+        const idx = DB.appointments.findIndex(a => a.id === apptId);
+        if (idx >= 0) {
+          DB.appointments[idx] = { ...DB.appointments[idx], patientId: patId, date, time, sector, plan };
+        }
+      } else {
+        DB.appointments.push({
+          id: uid('app'),
+          patientId: patId,
+          date,
+          time,
+          sector,
+          plan,
+          projectId: null,
+          checks: { attended: false, sheet: false, evolved: false }
+        });
+      }
+
+      saveDB();
+      closeModal();
+      showToast(apptId ? 'Agendamento atualizado!' : 'Atendimento agendado!');
+      renderCurrentView();
+    }
+
+    function openConductModal(condId = null) {
+      const c = condId ? DB.conducts.find(x => x.id === condId) : null;
+      openModal({
+        title: c ? '✏️ Editar Conduta' : '💪 Nova Conduta',
+        body: `
+          <div class="field">
+            <label class="field-label">Título da Conduta <span class="req">*</span></label>
+            <input id="cf_title" type="text" class="input" placeholder="Ex: Rotação externa na polia" value="${esc(c ? c.title : '')}" />
+          </div>
+          <div class="form-grid-3">
+            <div class="field">
+              <label class="field-label">Especialidade</label>
+              ${renderCustomDropdown({
+                id: 'cf_sec',
+                value: c ? c.sector : 'Musculoesquelética',
+                options: SECTORS.map(s => ({ value: s.id, label: `${s.icon} ${s.id}` }))
+              })}
+            </div>
+            <div class="field">
+              <label class="field-label">Demanda / Categoria</label>
+              ${renderCustomDropdown({
+                id: 'cf_cat',
+                value: c ? c.category : 'Fortalecimento',
+                options: CONDUCT_CATEGORIES.map(x => ({ value: x, label: x }))
+              })}
+            </div>
+            <div class="field">
+              <label class="field-label">Séries / Rep. / Tempo</label>
+              <input id="cf_dose" type="text" class="input" placeholder="Ex: 3x12" value="${esc(c ? c.dose : '')}" />
+            </div>
+          </div>
+          <div class="field">
+            <label class="field-label">Descrição / Parâmetros</label>
+            <textarea id="cf_desc" class="textarea" placeholder="Como executar, progressões e cuidados...">${esc(c ? c.desc : '')}</textarea>
+          </div>
+        `,
+        footer: `
+          <button type="button" class="btn btn-sm" onclick="closeModal()">Cancelar</button>
+          <button type="button" class="btn btn-primary" onclick="saveConductForm(${c ? `'${c.id}'` : 'null'})">💾 Salvar Conduta</button>
+        `
+      });
+    }
+
+    function saveConductForm(condId) {
+      const titleEl = document.getElementById('cf_title');
+      const title = (titleEl?.value || '').trim();
+      if (!title) {
+        if (titleEl) { titleEl.classList.add('invalid'); titleEl.focus(); }
+        showToast('Informe o título da conduta.', 'err');
+        return;
+      }
+      const item = {
+        id: condId || uid('cond'),
+        title,
+        sector: getDropdownValue('cf_sec', 'Musculoesquelética'),
+        category: getDropdownValue('cf_cat', 'Fortalecimento'),
+        dose: (document.getElementById('cf_dose')?.value || '').trim(),
+        desc: (document.getElementById('cf_desc')?.value || '').trim()
+      };
+      if (condId) {
+        const idx = DB.conducts.findIndex(x => x.id === condId);
+        if (idx >= 0) DB.conducts[idx] = item;
+      } else {
+        DB.conducts.unshift(item);
+      }
+      saveDB();
+      closeModal();
+      showToast(condId ? 'Conduta atualizada!' : 'Conduta adicionada!');
+      renderCurrentView();
+    }
+
+    /* Project Modal — NO Local, NO Especialidade */
+    function openProjectModal(projId = null) {
+      const pr = projId ? DB.projects.find(x => x.id === projId) : null;
+      openModal({
+        title: pr ? '✏️ Editar Projeto' : '🎓 Novo Projeto de Extensão',
+        body: `
+          <div class="field">
+            <label class="field-label">Nome do Projeto <span class="req">*</span></label>
+            <input id="prf_name" type="text" class="input" placeholder="Ex: Projeto Neurofuncional Comunitário" value="${esc(pr ? pr.name : '')}" />
+          </div>
+          <div class="field">
+            <label class="field-label">Objetivo do Projeto</label>
+            <textarea id="prf_obj" class="textarea" placeholder="Qual o foco e objetivo principal deste projeto...">${esc(pr ? pr.objective : '')}</textarea>
+          </div>
+          <div class="form-grid-2">
+            <div class="field">
+              <label class="field-label">Dias e Horários</label>
+              <input id="prf_sched" type="text" class="input" placeholder="Ex: Ter e Qui • 17:30" value="${esc(pr ? pr.schedule : '')}" />
+            </div>
+            <div class="field">
+              <label class="field-label">Orientador / Docente</label>
+              <input id="prf_adv" type="text" class="input" placeholder="Ex: Prof. Dr. Marcos" value="${esc(pr ? pr.advisor : '')}" />
+            </div>
+          </div>
+        `,
+        footer: `
+          <button type="button" class="btn btn-sm" onclick="closeModal()">Cancelar</button>
+          <button type="button" class="btn btn-primary" onclick="saveProjectForm(${pr ? `'${pr.id}'` : 'null'})">💾 Salvar Projeto</button>
+        `
+      });
+    }
+
+    function saveProjectForm(projId) {
+      const nameEl = document.getElementById('prf_name');
+      const name = (nameEl?.value || '').trim();
+      if (!name) {
+        if (nameEl) { nameEl.classList.add('invalid'); nameEl.focus(); }
+        showToast('Informe o nome do projeto.', 'err');
+        return;
+      }
+      const item = {
+        id: projId || uid('proj'),
+        name,
+        objective: (document.getElementById('prf_obj')?.value || '').trim(),
+        schedule: (document.getElementById('prf_sched')?.value || '').trim(),
+        advisor: (document.getElementById('prf_adv')?.value || '').trim(),
+        createdAt: projId ? (DB.projects.find(x => x.id === projId)?.createdAt || Date.now()) : Date.now()
+      };
+      if (projId) {
+        const idx = DB.projects.findIndex(x => x.id === projId);
+        if (idx >= 0) DB.projects[idx] = item;
+      } else {
+        DB.projects.unshift(item);
+      }
+      saveDB();
+      closeModal();
+      showToast(projId ? 'Projeto atualizado!' : 'Projeto criado com sucesso!');
+      renderCurrentView();
+    }
+
+    /* ==========================================================================
+       SAFE DELETE ACTIONS (ALL REQUIRE CONFIRMATION MODAL)
+       ========================================================================== */
+    function askDeletePatient(patId) {
+      const p = getPatient(patId);
+      openConfirmModal(
+        'Excluir paciente?',
+        `Deseja realmente excluir "${p ? p.name : 'este paciente'}"? Os agendamentos dele também serão removidos (evoluções antigas mantêm o nome salvo).`,
+        () => {
+          DB.patients = DB.patients.filter(x => x.id !== patId);
+          DB.appointments = DB.appointments.filter(a => a.patientId !== patId);
+          saveDB();
+          closeModal();
+          showToast('Paciente excluído.');
+          renderCurrentView();
+        }
+      );
+    }
+
+    function askDeleteAppt(apptId) {
+      openConfirmModal(
+        'Excluir agendamento?',
+        'Tem certeza que deseja excluir este agendamento da agenda?',
+        () => {
+          DB.appointments = DB.appointments.filter(a => a.id !== apptId);
+          saveDB();
+          closeModal();
+          showToast('Agendamento excluído.');
+          renderCurrentView();
+        }
+      );
+    }
+
+    function askDeleteEvo(evoId) {
+      openConfirmModal(
+        'Excluir evolução?',
+        'Tem certeza que deseja apagar esta evolução permanentemente?',
+        () => {
+          DB.evolutions = DB.evolutions.filter(e => e.id !== evoId);
+          saveDB();
+          closeModal();
+          showToast('Evolução excluída.');
+          renderCurrentView();
+        }
+      );
+    }
+
+    function askDeleteConduct(condId) {
+      openConfirmModal(
+        'Excluir conduta?',
+        'Deseja realmente remover esta conduta da biblioteca?',
+        () => {
+          DB.conducts = DB.conducts.filter(c => c.id !== condId);
+          saveDB();
+          showToast('Conduta excluída.');
+          renderCurrentView();
+        }
+      );
+    }
+
+    function askDeleteProject(projId) {
+      const pr = DB.projects.find(x => x.id === projId);
+      openConfirmModal(
+        'Excluir projeto?',
+        `Deseja realmente excluir "${pr ? pr.name : 'este projeto'}" e todos os pacientes vinculados a ele?`,
+        () => {
+          DB.projects = DB.projects.filter(x => x.id !== projId);
+          DB.patients = DB.patients.filter(p => p.projectId !== projId);
+          if (activeProjectId === projId) activeProjectId = null;
+          saveDB();
+          closeModal();
+          showToast('Projeto excluído.');
+          renderCurrentView();
+        }
+      );
+    }
+
+    function askRestoreDemo() {
+      openConfirmModal(
+        'Restaurar dados de demonstração?',
+        'Isso substituirá os dados atuais pelos exemplos iniciais do sistema.',
+        () => {
+          DB = sanitizeDB(null);
+          saveDB();
+          applyTheme();
+          showToast('Dados demo restaurados!');
+          renderCurrentView();
+        }
+      );
+    }
+
+    function askResetAllData() {
+      openConfirmModal(
+        'Zerar todos os dados?',
+        'Todos os pacientes, agendamentos, evoluções e projetos serão apagados. Faça um backup antes se precisar.',
+        () => {
+          DB.patients = [];
+          DB.appointments = [];
+          DB.evolutions = [];
+          DB.projects = [];
+          saveDB();
+          activeProjectId = null;
+          showToast('Todos os dados foram zerados.');
+          renderCurrentView();
+        }
+      );
+    }
+
+    /* ==========================================================================
+       BOOTSTRAP
+       ========================================================================== */
+    window.addEventListener('DOMContentLoaded', () => {
+      loadDB();
+      applyTheme();
+      renderCurrentView();
+    });
+  </script>
+</body>
+</html>
